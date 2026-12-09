@@ -47,6 +47,9 @@ struct rpmi_voltage_group {
 static inline struct rpmi_voltage
 *rpmi_get_voltage(struct rpmi_voltage_group *volt_group, rpmi_uint32_t volt_id)
 {
+	if (volt_id >= volt_group->volt_count)
+		return NULL;
+
 	return &volt_group->volt_tree[volt_id];
 }
 
@@ -284,6 +287,8 @@ rpmi_volt_get_attributes(struct rpmi_service_group *group,
 
 	if (volt_attrs.name)
 		rpmi_env_strncpy((char *)&resp[4], volt_attrs.name, RPMI_VOLT_NAME_MAX_LEN);
+	else
+		rpmi_env_memset(&resp[4], 0, RPMI_VOLT_NAME_MAX_LEN);
 
 	resp_dlen = 4 * sizeof(*resp) + RPMI_VOLT_NAME_MAX_LEN;
 
@@ -380,7 +385,6 @@ rpmi_volt_get_supp_levels(struct rpmi_service_group *group,
 	rpmi_uint32_t resp_dlen = 0, volt_level_idx = 0;
 	rpmi_uint32_t max_levels, remaining = 0, returned = 0;
 	rpmi_uint32_t words_per_level;
-	rpmi_int32_t *volt_level_array;
 	struct rpmi_voltage_attrs volt_attrs;
 	struct rpmi_voltage_group *voltgrp = group->priv;
 	rpmi_uint32_t *resp = (void *)response_data;
@@ -398,15 +402,19 @@ rpmi_volt_get_supp_levels(struct rpmi_service_group *group,
 		goto done;
 
 	num_volt_level = volt_attrs.num_levels;
-	volt_level_array = volt_attrs.level_array;
 
-	if (!num_volt_level || !volt_level_array) {
+	if (!num_volt_level) {
 		ret = RPMI_ERR_NOTSUPP;
 		goto done;
 	}
 
 	volt_level_idx = rpmi_to_xe32(trans->is_be,
 				      ((const rpmi_uint32_t *)request_data)[1]);
+
+	if (volt_level_idx >= num_volt_level) {
+		ret = RPMI_ERR_INVALID_PARAM;
+		goto done;
+	}
 
 	/*
 	 * A discrete level is one word while a linear range level is a
@@ -423,15 +431,19 @@ rpmi_volt_get_supp_levels(struct rpmi_service_group *group,
 		(RPMI_MSG_DATA_SIZE(trans->slot_size) - (4 * sizeof(*resp))) /
 		(sizeof(rpmi_int32_t) * words_per_level);
 
-	ret = __rpmi_volt_get_supp_levels(voltgrp, volt_level_array, max_levels,
-					  voltid, volt_level_idx, &returned);
+	ret = __rpmi_volt_get_supp_levels(voltgrp, (rpmi_int32_t *)&resp[4],
+					  max_levels, voltid, volt_level_idx,
+					  &returned);
 	if (ret)
 		goto done;
 
-	for (i = 0; i < returned * words_per_level; i++) {
-		resp[4 + i] = rpmi_to_xe32(trans->is_be,
-					   (rpmi_uint32_t)volt_level_array[i]);
+	if (returned > max_levels || returned > num_volt_level - volt_level_idx) {
+		ret = RPMI_ERR_FAILED;
+		goto done;
 	}
+
+	for (i = 0; i < returned * words_per_level; i++)
+		resp[4 + i] = rpmi_to_xe32(trans->is_be, resp[4 + i]);
 
 	remaining = num_volt_level - (volt_level_idx + returned);
 
@@ -524,7 +536,7 @@ done:
 static struct rpmi_service rpmi_voltage_services[RPMI_VOLT_SRV_ID_MAX] = {
 	[RPMI_VOLT_SRV_ENABLE_NOTIFICATION] = {
 		.service_id = RPMI_VOLT_SRV_ENABLE_NOTIFICATION,
-		.min_a2p_request_datalen = 4,
+		.min_a2p_request_datalen = 8,
 		.process_a2p_request = NULL,
 	},
 	[RPMI_VOLT_SRV_GET_NUM_DOMAINS] = {
