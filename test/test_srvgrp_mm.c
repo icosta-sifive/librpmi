@@ -20,7 +20,9 @@
 
 static rpmi_uint8_t test_mm_mem[TEST_MM_SHMEM_SIZE];
 static struct rpmi_shmem *test_mm_shmem;
+static struct rpmi_service_group *test_mm_grp;
 static int test_mm_callback_count;
+static int test_mm_delete_count;
 static rpmi_uint32_t test_mm_seen_payload;
 static struct rpmi_mm_comm_req test_mm_seen_req;
 
@@ -79,6 +81,17 @@ static enum rpmi_error test_mm_active_cb(struct rpmi_shmem *shmem,
 	return RPMI_SUCCESS;
 }
 
+static enum rpmi_error test_mm_delete_cb(struct rpmi_shmem *shmem,
+					 rpmi_uint16_t req_datalen,
+					 const rpmi_uint8_t *req_data,
+					 rpmi_uint16_t *rsp_datalen,
+					 rpmi_uint8_t *rsp_data,
+					 void *priv_data)
+{
+	test_mm_delete_count++;
+	return RPMI_SUCCESS;
+}
+
 static struct rpmi_mm_service test_mm_service = {
 	.guid = {
 		.data1 = 0x12345678,
@@ -87,7 +100,7 @@ static struct rpmi_mm_service test_mm_service = {
 		.data4 = { 0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe },
 	},
 	.active_cbfn_p = test_mm_active_cb,
-	.delete_cbfn_p = NULL,
+	.delete_cbfn_p = test_mm_delete_cb,
 	.priv_data = NULL,
 };
 
@@ -221,8 +234,25 @@ static int test_mm_scenario_init(struct rpmi_test_scenario *scene)
 		return RPMI_ERR_FAILED;
 	}
 
+	test_mm_grp = grp;
 	rpmi_context_add_group(scene->cntx, grp);
 	return 0;
+}
+
+static int test_mm_scenario_cleanup(struct rpmi_test_scenario *scene)
+{
+	int ret = test_scenario_default_cleanup(scene);
+
+	if (test_mm_grp) {
+		rpmi_service_group_mm_destroy(test_mm_grp);
+		test_mm_grp = NULL;
+	}
+	if (test_mm_shmem) {
+		rpmi_shmem_destroy(test_mm_shmem);
+		test_mm_shmem = NULL;
+	}
+
+	return ret;
 }
 
 static struct rpmi_test_scenario scenario_mm_default = {
@@ -234,7 +264,7 @@ static struct rpmi_test_scenario scenario_mm_default = {
 	.priv = NULL,
 
 	.init = test_mm_scenario_init,
-	.cleanup = test_scenario_default_cleanup,
+	.cleanup = test_mm_scenario_cleanup,
 
 	.num_tests = 5,
 	.tests = {
@@ -303,8 +333,66 @@ static struct rpmi_test_scenario scenario_mm_default = {
 	},
 };
 
+static struct rpmi_test_scenario scenario_mm_smode = {
+	.name = "Management Mode Service Group (S-mode)",
+	.shm_size = RPMI_SHM_SZ,
+	.slot_size = RPMI_SLOT_SIZE,
+	.max_num_groups = RPMI_SRVGRP_ID_MAX_COUNT,
+	.privilege_level = RPMI_PRIVILEGE_S_MODE,
+	.priv = NULL,
+
+	.init = test_mm_scenario_init,
+	.cleanup = test_mm_scenario_cleanup,
+
+	.num_tests = 2,
+	.tests = {
+		{
+			.name = "S-MODE: GET ATTRIBUTES",
+			.attrs = {
+				.servicegroup_id = RPMI_SRVGRP_MANAGEMENT_MODE,
+				.service_id = RPMI_MM_SRV_GET_ATTRIBUTES,
+				.flags = RPMI_MSG_NORMAL_REQUEST,
+			},
+			.init_expected_data = init_attrs_expected,
+		},
+		{
+			.name = "S-MODE: COMMUNICATE",
+			.attrs = {
+				.servicegroup_id = RPMI_SRVGRP_MANAGEMENT_MODE,
+				.service_id = RPMI_MM_SRV_COMMUNICATE,
+				.flags = RPMI_MSG_NORMAL_REQUEST,
+				.request_data = communicate_reqdata,
+				.request_data_len = sizeof(communicate_reqdata),
+				.expected_data = communicate_expdata,
+				.expected_data_len = sizeof(communicate_expdata),
+			},
+			.init_request_data = init_communicate_request,
+			.init_expected_data = test_init_expected_data_from_attrs,
+			.verify = verify_communicate,
+		},
+	},
+};
+
 int main(int argc, char *argv[])
 {
+	int rc;
+
 	printf("Test Management Mode Service Group\n");
-	return test_scenario_execute(&scenario_mm_default);
+	test_mm_delete_count = 0;
+
+	rc = test_scenario_execute(&scenario_mm_default);
+	if (rc)
+		return rc;
+
+	rc = test_scenario_execute(&scenario_mm_smode);
+	if (rc)
+		return rc;
+
+	if (test_mm_delete_count != 2) {
+		printf("expected 2 MM delete callbacks, got %d\n",
+		       test_mm_delete_count);
+		return 1;
+	}
+
+	return 0;
 }
