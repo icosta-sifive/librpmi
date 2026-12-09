@@ -317,17 +317,26 @@ void rpmi_service_group_mm_destroy(struct rpmi_service_group *group)
 
 	DPRINTF("Initiating cleanup ...");
 
-	rpmi_list_for_each_entry(entry, &sgmm->srvlist_head, node) {
+	while (!rpmi_list_empty(&sgmm->srvlist_head)) {
+		entry = rpmi_list_first_entry(&sgmm->srvlist_head,
+					      struct rpmi_mm_service_linklist,
+					      node);
+		rpmi_list_del(&entry->node);
+
 		for (j = 0; j < entry->num_entries; j++) {
 			srvunit = &entry->srvlist[j];
 
-			if (!srvunit || !srvunit->delete_cbfn_p)
+			if (!srvunit->delete_cbfn_p)
 				continue;
 
 			srvunit->delete_cbfn_p(sgmm->shmem, 0, NULL, NULL, NULL,
 					       srvunit->priv_data);
 		}
+
+		rpmi_env_free(entry->srvlist);
+		rpmi_env_free(entry);
 	}
 
+	rpmi_env_free_lock(group->lock);
 	rpmi_env_free(sgmm);
 }
