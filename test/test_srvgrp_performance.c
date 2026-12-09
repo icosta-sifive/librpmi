@@ -74,8 +74,6 @@ static struct rpmi_perf_fc_attrs test_cpu_fc_attrs[RPMI_PERF_FC_MAX] = {
 	},
 };
 
-static struct rpmi_perf_fc_attrs test_gpu_fc_attrs[RPMI_PERF_FC_MAX];
-
 static struct rpmi_perf_data test_perf_data[TEST_PERF_COUNT] = {
 	[TEST_PERF_CPU] = {
 		.name = "perf_cpu",
@@ -93,7 +91,7 @@ static struct rpmi_perf_data test_perf_data[TEST_PERF_COUNT] = {
 		.perf_capabilities = RPMI_PERF_CAPABILITY_SET_LEVEL,
 		.perf_level_count = ARRAY_SIZE(test_gpu_levels),
 		.perf_level_array = test_gpu_levels,
-		.fc_attrs_array = test_gpu_fc_attrs,
+		.fc_attrs_array = NULL,
 	},
 };
 
@@ -178,6 +176,11 @@ static rpmi_uint32_t get_levels_expdata[] = {
 static rpmi_uint32_t get_levels_bad_index_reqdata[] = {
 	TEST_PERF_CPU,
 	4,
+};
+
+static rpmi_uint32_t get_levels_oob_eq_reqdata[] = {
+	TEST_PERF_CPU,
+	ARRAY_SIZE(test_cpu_levels),
 };
 
 static rpmi_uint32_t set_level_reqdata[] = {
@@ -380,7 +383,7 @@ static struct rpmi_test_scenario scenario_perf_default = {
 	.init = test_perf_scenario_init,
 	.cleanup = test_scenario_default_cleanup,
 
-	.num_tests = 17,
+	.num_tests = 18,
 	.tests = {
 		{
 			.name = "ENABLE NOTIFICATION TEST (notifications not supported)",
@@ -615,11 +618,82 @@ static struct rpmi_test_scenario scenario_perf_default = {
 			.init_request_data = test_init_request_data_from_attrs,
 			.init_expected_data = test_init_expected_data_from_attrs,
 		},
+		{
+			.name = "GET SUPPORTED LEVELS (index == num_levels)",
+			.attrs = {
+				.servicegroup_id = RPMI_SRVGRP_PERFORMANCE,
+				.service_id = RPMI_PERF_SRV_GET_SUPPORTED_LEVELS,
+				.flags = RPMI_MSG_NORMAL_REQUEST,
+				.request_data = get_levels_oob_eq_reqdata,
+				.request_data_len = sizeof(get_levels_oob_eq_reqdata),
+				.expected_data = invalid_param_expdata,
+				.expected_data_len = sizeof(invalid_param_expdata),
+			},
+			.init_request_data = test_init_request_data_from_attrs,
+			.init_expected_data = test_init_expected_data_from_attrs,
+		},
+	},
+};
+
+static int test_perf_no_fc_scenario_init(struct rpmi_test_scenario *scene)
+{
+	struct rpmi_service_group *grp;
+	int ret;
+
+	ret = test_scenario_default_init(scene);
+	if (ret)
+		return RPMI_ERR_FAILED;
+
+	test_perf_state_init(scene, NULL);
+
+	grp = rpmi_service_group_perf_create(TEST_PERF_COUNT,
+					     test_perf_data,
+					     &test_perf_ops,
+					     NULL, NULL);
+	if (!grp) {
+		printf("failed to create rpmi perf service group without fast-channel\n");
+		return RPMI_ERR_FAILED;
+	}
+
+	rpmi_context_add_group(scene->cntx, grp);
+	return 0;
+}
+
+static struct rpmi_test_scenario scenario_perf_no_fc = {
+	.name = "Performance Service Group (no fast-channel)",
+	.shm_size = RPMI_SHM_SZ,
+	.slot_size = RPMI_SLOT_SIZE,
+	.max_num_groups = RPMI_SRVGRP_ID_MAX_COUNT,
+	.privilege_level = RPMI_PRIVILEGE_M_MODE,
+	.priv = NULL,
+
+	.init = test_perf_no_fc_scenario_init,
+	.cleanup = test_scenario_default_cleanup,
+
+	.num_tests = 1,
+	.tests = {
+		{
+			.name = "GET FAST CHANNEL REGION (not supported)",
+			.attrs = {
+				.servicegroup_id = RPMI_SRVGRP_PERFORMANCE,
+				.service_id = RPMI_PERF_SRV_GET_FAST_CHANNEL_REGION,
+				.flags = RPMI_MSG_NORMAL_REQUEST,
+				.expected_data = notsupp_expdata,
+				.expected_data_len = sizeof(notsupp_expdata),
+			},
+			.init_expected_data = test_init_expected_data_from_attrs,
+		},
 	},
 };
 
 int main(int argc, char *argv[])
 {
+	int rc;
+
 	printf("Test Performance Service Group\n");
-	return test_scenario_execute(&scenario_perf_default);
+	rc = test_scenario_execute(&scenario_perf_default);
+	if (rc)
+		return rc;
+
+	return test_scenario_execute(&scenario_perf_no_fc);
 }
