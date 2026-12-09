@@ -61,6 +61,9 @@ struct rpmi_perf_group {
 static inline struct rpmi_perf *
 rpmi_get_perf(struct rpmi_perf_group *perf_group, rpmi_uint32_t perf_id)
 {
+	if (perf_id >= perf_group->perf_count)
+		return NULL;
+
 	return &perf_group->perf_tree[perf_id];
 }
 
@@ -304,8 +307,10 @@ rpmi_perf_get_attrs(struct rpmi_service_group *group,
 
 	if (perf_attrs.name)
 		rpmi_env_strncpy((char *)&resp[4], perf_attrs.name, RPMI_PERF_NAME_MAX_LEN);
+	else
+		rpmi_env_memset(&resp[4], 0, RPMI_PERF_NAME_MAX_LEN);
 
-	 resp_dlen = 4 * sizeof(*resp) + RPMI_PERF_NAME_MAX_LEN;
+	resp_dlen = 4 * sizeof(*resp) + RPMI_PERF_NAME_MAX_LEN;
 
 done:
 	*response_datalen = resp_dlen;
@@ -368,7 +373,7 @@ rpmi_perf_get_supp_levels(struct rpmi_service_group *group,
 		(RPMI_MSG_DATA_SIZE(trans->slot_size) - (4 * sizeof(*resp))) /
 					sizeof(struct rpmi_perf_level);
 
-	if (perf_level_idx <= num_perf_level) {
+	if (perf_level_idx < num_perf_level) {
 		returned = max_levels < (num_perf_level - perf_level_idx) ?
 			   max_levels : (num_perf_level - perf_level_idx);
 
