@@ -217,8 +217,9 @@ static enum rpmi_error rpmi_mm_communicate(struct rpmi_service_group *group,
 	mmc_req = (struct rpmi_mm_comm_req *)request_data;
 	*response_datalen = 0;
 
-	status = rpmi_shmem_read(sgmm->shmem, mmc_req->idata_off, &guid,
-				 GUID_LENGTH);
+	status = rpmi_shmem_read(sgmm->shmem,
+				 rpmi_to_xe32(xport->is_be, mmc_req->idata_off),
+				 &guid, GUID_LENGTH);
 	if (status)
 		goto done;
 
@@ -246,7 +247,7 @@ done:
 static struct rpmi_service rpmi_mm_services[RPMI_MM_SRV_ID_MAX] = {
 	[RPMI_MM_SRV_ENABLE_NOTIFICATION] = {
 		.service_id = RPMI_MM_SRV_ENABLE_NOTIFICATION,
-		.min_a2p_request_datalen = 0,
+		.min_a2p_request_datalen = 8,
 		.process_a2p_request = NULL,
 	},
 	[RPMI_MM_SRV_GET_ATTRIBUTES] = {
@@ -290,8 +291,9 @@ struct rpmi_service_group *rpmi_service_group_mm_create(struct rpmi_shmem *shm)
 	group->servicegroup_id = RPMI_SRVGRP_MANAGEMENT_MODE;
 	group->servicegroup_version =
 	    RPMI_BASE_VERSION(RPMI_SPEC_VERSION_MAJOR, RPMI_SPEC_VERSION_MINOR);
-	/* Allowed only for M-mode RPMI context */
-	group->privilege_level_bitmap = RPMI_PRIVILEGE_M_MODE_MASK;
+	/* Allowed for both M-mode and S-mode RPMI context */
+	group->privilege_level_bitmap = RPMI_PRIVILEGE_M_MODE_MASK |
+					RPMI_PRIVILEGE_S_MODE_MASK;
 	group->max_service_id = RPMI_MM_SRV_ID_MAX;
 	group->services = rpmi_mm_services;
 	group->process_events = NULL;
