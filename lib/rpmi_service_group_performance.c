@@ -105,6 +105,9 @@ static enum rpmi_error __rpmi_perf_get_fc_attrs(struct rpmi_perf_group *perfgrp,
 		return RPMI_ERR_INVALID_PARAM;
 	}
 
+	if (!perf->pdata->fc_attrs_array)
+		return RPMI_ERR_NOTSUPP;
+
 	switch (srv_id) {
 	case RPMI_PERF_SRV_GET_PERF_LEVEL:
 		*fc_attrs = &(perf->pdata->fc_attrs_array[RPMI_PERF_FC_GET_LEVEL]);
@@ -590,6 +593,12 @@ rpmi_perf_get_fast_channel_region(struct rpmi_service_group *group,
 	struct rpmi_perf_group *perfgrp = group->priv;
 	rpmi_uint32_t *resp = (void *)response_data;
 
+	if (!perfgrp->fc_memory_region) {
+		resp[0] = rpmi_to_xe32(trans->is_be, (rpmi_uint32_t)RPMI_ERR_NOTSUPP);
+		*response_datalen = sizeof(*resp);
+		return RPMI_SUCCESS;
+	}
+
 	resp[0] = rpmi_to_xe32(trans->is_be, (rpmi_uint32_t)RPMI_SUCCESS);
 	resp[1] = rpmi_to_xe32(trans->is_be, perfgrp->fc_memory_region->addr_low);
 	resp[2] = rpmi_to_xe32(trans->is_be, perfgrp->fc_memory_region->addr_high);
@@ -646,32 +655,31 @@ rpmi_perf_get_fast_channel_attrs(struct rpmi_service_group *group,
 		goto done;
 	}
 
-	ret = __rpmi_perf_get_fc_attrs(perfgrp, perfid, srvid, &perf_fc_attrs);
+	if (!(perf_attrs.capability & RPMI_PERF_CAPABILITY_FAST_CHANNEL_SUPPORT)) {
+		resp_dlen = sizeof(*resp);
+		resp[0] = rpmi_to_xe32(trans->is_be, (rpmi_uint32_t)RPMI_ERR_NOTSUPP);
+		goto done;
+	}
 
+	ret = __rpmi_perf_get_fc_attrs(perfgrp, perfid, srvid, &perf_fc_attrs);
 	if (ret) {
 		resp_dlen = sizeof(*resp);
 		resp[0] = rpmi_to_xe32(trans->is_be, (rpmi_uint32_t)ret);
 		goto done;
 	}
 
-	if (perf_attrs.capability & RPMI_PERF_CAPABILITY_FAST_CHANNEL_SUPPORT) {
-		resp[0] = rpmi_to_xe32(trans->is_be, (rpmi_uint32_t)RPMI_SUCCESS);
-		resp[1] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->flags);
-		resp[2] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->offset_phys_addr_low);
-		resp[3] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->offset_phys_addr_high);
-		resp[4] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->size);
-		resp_dlen = 5 * sizeof(*resp);
+	resp[0] = rpmi_to_xe32(trans->is_be, (rpmi_uint32_t)RPMI_SUCCESS);
+	resp[1] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->flags);
+	resp[2] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->offset_phys_addr_low);
+	resp[3] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->offset_phys_addr_high);
+	resp[4] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->size);
+	resp_dlen = 5 * sizeof(*resp);
 
-		if (perf_fc_attrs->flags & RPMI_PERF_FST_CHN_DB_SUPP) {
-			resp[5] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->db_addr_low);
-			resp[6] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->db_addr_high);
-			resp[7] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->db_id);
-			resp_dlen = 8 * sizeof(*resp);
-		}
-	}
-	else {
-		resp_dlen = sizeof(*resp);
-		resp[0] = rpmi_to_xe32(trans->is_be, (rpmi_uint32_t)RPMI_ERR_NOTSUPP);
+	if (perf_fc_attrs->flags & RPMI_PERF_FST_CHN_DB_SUPP) {
+		resp[5] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->db_addr_low);
+		resp[6] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->db_addr_high);
+		resp[7] = rpmi_to_xe32(trans->is_be, perf_fc_attrs->db_id);
+		resp_dlen = 8 * sizeof(*resp);
 	}
 
 done:
@@ -757,12 +765,19 @@ rpmi_service_group_perf_create(rpmi_uint32_t perf_count,
 		return NULL;
 	}
 
-	perfgrp->fc_memory_region = rpmi_env_zalloc(sizeof(struct rpmi_perf_fc_memory_region));
-	if (!perfgrp->fc_memory_region) {
-		DPRINTF("%s: failed to allocate perf fastchannel region\n",
-			__func__);
-		rpmi_env_free(perfgrp);
-		return NULL;
+	if (fc_mem_region) {
+		perfgrp->fc_memory_region =
+			rpmi_env_zalloc(sizeof(struct rpmi_perf_fc_memory_region));
+		if (!perfgrp->fc_memory_region) {
+			DPRINTF("%s: failed to allocate perf fastchannel region\n",
+				__func__);
+			rpmi_env_free(perfgrp);
+			return NULL;
+		}
+		perfgrp->fc_memory_region->addr_low  = fc_mem_region->addr_low;
+		perfgrp->fc_memory_region->addr_high = fc_mem_region->addr_high;
+		perfgrp->fc_memory_region->size_low  = fc_mem_region->size_low;
+		perfgrp->fc_memory_region->size_high = fc_mem_region->size_high;
 	}
 
 	perfgrp->perf_tree = rpmi_perf_tree_init(perf_count,
@@ -779,11 +794,6 @@ rpmi_service_group_perf_create(rpmi_uint32_t perf_count,
 	perfgrp->perf_count = perf_count;
 	perfgrp->ops = ops;
 	perfgrp->ops_priv = ops_priv;
-
-	perfgrp->fc_memory_region->addr_low  = fc_mem_region->addr_low;
-	perfgrp->fc_memory_region->addr_high = fc_mem_region->addr_high;
-	perfgrp->fc_memory_region->size_low  = fc_mem_region->size_low;
-	perfgrp->fc_memory_region->size_high = fc_mem_region->size_high;
 
 	group = &perfgrp->group;
 	group->name = "perf";
