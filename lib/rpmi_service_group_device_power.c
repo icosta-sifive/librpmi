@@ -45,6 +45,9 @@ struct rpmi_dpwr_group {
 static inline struct rpmi_dpwr *
 rpmi_get_dpwr(struct rpmi_dpwr_group *dpwr_group, rpmi_uint32_t dpwr_id)
 {
+	if (dpwr_id >= dpwr_group->dpwr_count)
+		return NULL;
+
 	return &dpwr_group->dpwr_tree[dpwr_id];
 }
 
@@ -221,6 +224,8 @@ rpmi_dpwr_get_attributes(struct rpmi_service_group *group,
 
 	if (dpwr_attrs.name)
 		rpmi_env_strncpy((char *)&resp[3], dpwr_attrs.name, RPMI_DPWR_NAME_MAX_LEN);
+	else
+		rpmi_env_memset(&resp[3], 0, RPMI_DPWR_NAME_MAX_LEN);
 
 	resp[2] = rpmi_to_xe32(trans->is_be, dpwr_attrs.trans_latency);
 	resp[1] = rpmi_to_xe32(trans->is_be, (rpmi_uint32_t)0x0);
@@ -317,7 +322,7 @@ done:
 static struct rpmi_service rpmi_dpwr_services[RPMI_DPWR_SRV_ID_MAX] = {
 	[RPMI_DPWR_SRV_ENABLE_NOTIFICATION] = {
 		.service_id = RPMI_DPWR_SRV_ENABLE_NOTIFICATION,
-		.min_a2p_request_datalen = 4,
+		.min_a2p_request_datalen = 8,
 		.process_a2p_request = NULL,
 	},
 	[RPMI_DPWR_SRV_GET_NUM_DOMAINS] = {
